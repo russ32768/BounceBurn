@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bounce Burn: walking calories from vertical motion</title>
+<meta name="claude:search" content="A phone-sensor walking tracker. It reads the accelerometer, isolates the up-and-down motion of your body, and shows how estimated calorie burn rises as you bounce more. Includes a live waveform, a baseline comparison and a demo mode. Similar to a pedometer or fitness tracker.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#eef3f1;--panel:#fff;--ink:#12232a;--mute:#5c6f76;--line:#d3dedb;--acc:#0e7c7b;--hot:#d1495b;--wave:#0e7c7b}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1a1e;--panel:#162830;--ink:#e6f0ee;--mute:#8fa5ab;--line:#26404a;--acc:#4fd1c5;--hot:#ff7a8a;--wave:#4fd1c5}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1a1e;--panel:#162830;--ink:#e6f0ee;--mute:#8fa5ab;--line:#26404a;--acc:#4fd1c5;--hot:#ff7a8a;--wave:#4fd1c5}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.4}
+main{max-width:560px;margin:0 auto;padding:18px 16px 32px}
+h1{font-size:1.5rem;font-weight:800;margin:0 0 4px;letter-spacing:-.01em}
+p.sub{margin:0 0 16px;color:var(--mute);font-size:.95rem}
+.wave{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+canvas{width:100%;height:150px;display:block}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:18px 2px 6px}
+.big{font-size:4.2rem;font-weight:800;line-height:.9;letter-spacing:-.03em}
+.big small{font-size:1rem;font-weight:400;color:var(--mute);letter-spacing:0;margin-left:6px}
+.delta{font-weight:600;font-size:1.1rem;color:var(--mute);text-align:right}
+.delta.up{color:var(--hot)}
+.meter{height:10px;border-radius:6px;background:var(--line);overflow:hidden;margin:10px 0 4px}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--hot));transition:width .25s}
+.scale{display:flex;justify-content:space-between;font-size:.78rem;color:var(--mute)}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:18px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font-size:1.5rem;font-weight:600}
+.stat span{font-size:.82rem;color:var(--mute)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+button{font:inherit;font-weight:600;border-radius:999px;border:1px solid var(--ink);background:transparent;color:var(--ink);padding:10px 18px;cursor:pointer;min-height:44px}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+:root[data-theme="dark"] button.primary{color:#062622}
+button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+label{display:flex;align-items:center;gap:10px;margin:10px 0;font-size:.95rem}
+label span:first-child{min-width:150px}
+input[type=range]{flex:1;accent-color:var(--acc)}
+input[type=number]{width:80px;font:inherit;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+select{font:inherit;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.demo{display:none;background:var(--panel);border:1px dashed var(--acc);border-radius:10px;padding:4px 12px;margin:10px 0}
+.msg{min-height:1.3em;font-size:.9rem;color:var(--hot);margin:6px 2px}
+details{margin-top:16px;color:var(--mute);font-size:.9rem}
+summary{cursor:pointer;color:var(--ink);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Bounce Burn</h1>
+<p class="sub">Put your phone in a front pocket or clip it to your waistband, tap Start, and walk. Bouncier steps burn more.</p>
+
+<div class="wave"><canvas id="cv" width="520" height="150" aria-label="Live vertical acceleration waveform"></canvas></div>
+
+<div class="hero">
+  <div class="big"><span id="kpm">0.0</span><small>kcal/min</small></div>
+  <div class="delta" id="delta">Set a baseline<br>to compare</div>
+</div>
+<div class="meter" aria-hidden="true"><i id="bar"></i></div>
+<div class="scale"><span>Gentle glide</span><span>Normal walk</span><span>Big bounce</span></div>
+
+<div class="grid">
+  <div class="stat"><b id="rms">0.00</b><span>Vertical motion (m/s² RMS)</span></div>
+  <div class="stat"><b id="met">1.2</b><span>Estimated MET</span></div>
+  <div class="stat"><b id="tot">0.0</b><span>Calories this session (kcal)</span></div>
+  <div class="stat"><b id="cad">0</b><span>Steps per minute</span></div>
+</div>
+
+<div class="row">
+  <button class="primary" id="go">Start</button>
+  <button id="base">Set baseline</button>
+  <button id="reset">Reset</button>
+  <button id="demoBtn">Demo mode</button>
+</div>
+<div class="msg" id="msg" role="status"></div>
+
+<div class="demo" id="demoBox">
+  <label><span>Simulated bounce</span><input type="range" id="amp" min="0.8" max="6" step="0.1" value="2.8"></label>
+</div>
+
+<label><span>Body weight</span><input type="number" id="wt" value="70" min="30" max="440" aria-label="Body weight"><select id="unit" aria-label="Weight unit"><option value="kg">kg</option><option value="lb">lb</option></select></label>
+
+<details>
+<summary>How the estimate works</summary>
+<p>The accelerometer reports gravity plus your movement. The app tracks gravity with a slow filter, then keeps only the part of your motion that points up and down. It takes the root-mean-square of that signal over the last three seconds.</p>
+<p>Calories use the standard formula kcal/min = MET × weight (kg) × 3.5 ÷ 200, with MET = 1.2 + 1.15 × vertical RMS. That is a simple linear fit, so treat the numbers as a relative guide. Use Set baseline during a normal walk, then try bouncier steps and watch the change.</p>
+</details>
+</main>
+
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var buf=[],g={x:0,y:0,z:9.8,ok:false},wave=[],rms=0,kpm=0,tot=0,running=false,demo=false,baseKpm=null,lastTick=0,lastEv=0,steps=[],lastStep=0,demoT=null,gotData=false,above=false;
+var unit='kg';
+try{var w=localStorage.getItem('bb-weight'),u=localStorage.getItem('bb-unit');if(u==='lb'){unit='lb';$('unit').value='lb';$('wt').value=154}if(w)$('wt').value=w}catch(e){}
+function kgVal(){var v=parseFloat($('wt').value)||(unit==='lb'?154:70);return unit==='lb'?v/2.20462:v}
+
+function onSample(ax,ay,az,t){
+  if(!g.ok){g.x=ax;g.y=ay;g.z=az;g.ok=true}
+  g.x+=0.03*(ax-g.x);g.y+=0.03*(ay-g.y);g.z+=0.03*(az-g.z);
+  var gm=Math.hypot(g.x,g.y,g.z)||9.8;
+  var v=((ax-g.x)*g.x+(ay-g.y)*g.y+(az-g.z)*g.z)/gm;
+  push(v,t);
+}
+function push(v,t){
+  lastEv=t;gotData=true;
+  buf.push({t:t,v:v});wave.push({t:t,v:v});
+  if(v>1.2&&!above&&t-lastStep>280){steps.push(t);lastStep=t;above=true}
+  if(v<0.4)above=false;
+}
+function onMotion(e){
+  var a=e.accelerationIncludingGravity;
+  if(!a||a.x==null)return;
+  onSample(a.x,a.y,a.z,performance.now());
+}
+function tick(){
+  var now=performance.now();
+  buf=buf.filter(function(p){return now-p.t<3000});
+  wave=wave.filter(function(p){return now-p.t<5000});
+  steps=steps.filter(function(t){return now-t<10000});
+  var inst=0;
+  if(buf.length>10){var s=0;for(var i=0;i<buf.length;i++)s+=buf[i].v*buf[i].v;inst=Math.sqrt(s/buf.length)}
+  if(!running||now-lastEv>1000)inst=0;
+  rms+=0.35*(inst-rms);
+  var wt=kgVal();
+  var met=1.2+1.15*rms;
+  kpm=met*wt*3.5/200;
+  if(running){var dt=lastTick?(now-lastTick)/60000:0;tot+=kpm*dt}
+  lastTick=now;
+  $('kpm').textContent=kpm.toFixed(1);
+  $('rms').textContent=rms.toFixed(2);
+  $('met').textContent=met.toFixed(1);
+  $('tot').textContent=tot.toFixed(1);
+  $('cad').textContent=running?Math.round(steps.length*6):0;
+  $('bar').style.width=Math.min(100,Math.max(0,(rms/5)*100))+'%';
+  var d=$('delta');
+  if(baseKpm!==null&&running){
+    var p=(kpm/baseKpm-1)*100;
+    d.className='delta'+(p>3?' up':'');
+    d.innerHTML=(p>=0?'+':'')+p.toFixed(0)+'% vs baseline<br>('+baseKpm.toFixed(1)+' kcal/min)';
+  }
+}
+function draw(){
+  var c=$('cv'),x=c.getContext('2d'),W=c.width,H=c.height,st=getComputedStyle(document.documentElement);
+  x.clearRect(0,0,W,H);
+  x.strokeStyle=st.getPropertyValue('--line');x.lineWidth=1;
+  x.beginPath();x.moveTo(0,H/2);x.lineTo(W,H/2);x.stroke();
+  var now=performance.now(),first=true;
+  x.strokeStyle=st.getPropertyValue('--wave');x.lineWidth=2.5;x.beginPath();
+  for(var i=0;i<wave.length;i++){
+    var p=wave[i],px=W-(now-p.t)/5000*W,py=H/2-Math.max(-10,Math.min(10,p.v))/10*(H/2-6);
+    if(first){x.moveTo(px,py);first=false}else x.lineTo(px,py);
+  }
+  x.stroke();
+  requestAnimationFrame(draw);
+}
+function startDemo(){
+  stopDemo();var t0=performance.now();
+  demoT=setInterval(function(){
+    var t=performance.now(),A=parseFloat($('amp').value);
+    var v=A*Math.sin(2*Math.PI*0.9*(t-t0)/1000*2)+(Math.random()-.5)*0.4;
+    push(v,t);
+  },16);
+}
+function stopDemo(){if(demoT){clearInterval(demoT);demoT=null}}
+
+function begin(){
+  running=true;tot=tot;gotData=false;$('go').textContent='Pause';$('msg').textContent='';
+  if(demo){startDemo();return}
+  window.addEventListener('devicemotion',onMotion);lockScreen();setTimeout(startGeneric,1200);
+  setTimeout(function(){
+    if(running&&!demo&&!gotData)$('msg').textContent='No motion data received.'+hint()+' You can also use Demo mode.';
+  },2000);
+}
+var framed=false;try{framed=window.self!==window.top}catch(e){framed=true}
+function hint(){var a=/Android/i.test(navigator.userAgent);if(framed)return ' This page is running inside another page, which can block motion sensors. Open the link directly in '+(a?'Chrome':'Safari or Chrome')+'.';return a?' On Android, check that Chrome > Settings > Site settings > Motion sensors is allowed, then reload.':' On iPhone, close this tab, reopen the link, and tap Allow when asked.'}
+var gs=null,wl=null;
+function startGeneric(){if(!running||demo||gotData||gs||typeof Accelerometer==='undefined')return;try{gs=new Accelerometer({frequency:60});gs.addEventListener('reading',function(){onSample(gs.x,gs.y,gs.z,performance.now())});gs.addEventListener('error',function(){gs=null});gs.start()}catch(e){gs=null}}
+function stopGeneric(){if(gs){try{gs.stop()}catch(e){}gs=null}}
+function lockScreen(){try{if(navigator.wakeLock)navigator.wakeLock.request('screen').then(function(l){wl=l}).catch(function(){})}catch(e){}}
+function unlockScreen(){try{if(wl){wl.release();wl=null}}catch(e){}}
+document.addEventListener('visibilitychange',function(){if(running&&!demo&&document.visibilityState==='visible'){wl=null;lockScreen()}});
+function pause(){running=false;$('go').textContent='Start';window.removeEventListener('devicemotion',onMotion);stopDemo();stopGeneric();unlockScreen()}
+
+$('go').onclick=function(){
+  if(running){pause();return}
+  if(!demo&&typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){
+    DeviceMotionEvent.requestPermission().then(function(r){
+      if(r==='granted')begin();else $('msg').textContent='Motion access was denied.'+hint()+' You can also use Demo mode.';
+    }).catch(function(err){$('msg').textContent='Could not ask for motion access'+(err&&err.name?' ('+err.name+')':'')+'.'+hint()+' You can also use Demo mode.'});
+  }else begin();
+};
+$('base').onclick=function(){
+  if(!running||kpm<=1.2*70*3.5/200+0.01){$('msg').textContent='Start walking first, then set your baseline.';return}
+  baseKpm=kpm;$('msg').textContent='Baseline saved. Now bounce more and watch the change.';
+};
+$('reset').onclick=function(){tot=0;baseKpm=null;$('delta').className='delta';$('delta').innerHTML='Set a baseline<br>to compare';$('msg').textContent=''};
+$('demoBtn').onclick=function(){
+  demo=!demo;$('demoBox').style.display=demo?'block':'none';
+  $('demoBtn').textContent=demo?'Use sensors':'Demo mode';
+  if(running){pause();begin()}
+};
+function saveW(){try{localStorage.setItem('bb-weight',$('wt').value);localStorage.setItem('bb-unit',unit)}catch(e){}}
+$('wt').onchange=saveW;
+$('unit').onchange=function(){var v=parseFloat($('wt').value)||0,nu=$('unit').value;if(nu!==unit){$('wt').value=Math.round(nu==='lb'?v*2.20462:v/2.20462);unit=nu}saveW()};
+setInterval(tick,250);draw();
+})();
+</script>
+</body>
+</html>
